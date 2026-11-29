@@ -287,6 +287,15 @@ module.exports = function createDrive(cfg, root, deps) {
     return { google: true, tabs: flattenTabs(j.tabs, 0, []) };
   }
 
+  async function children(folderId) {
+    await guard(folderId);
+    const list = await listAll(q(["'" + folderId + "' in parents", 'trashed=false']), 'id,name,mimeType,modifiedTime');
+    return {
+      folders: list.filter((f) => f.mimeType === FOLDER).map((f) => ({ id: f.id, name: f.name })),
+      files: list.filter((f) => f.mimeType === GDOC || f.mimeType === DOCX).map((f) => ({ id: f.id, name: f.name, google: f.mimeType === GDOC, modifiedTime: f.modifiedTime }))
+    };
+  }
+
   async function tree(folderId) {
     await guard(folderId);
     const root = await folder(folderId);
@@ -308,5 +317,5 @@ module.exports = function createDrive(cfg, root, deps) {
     return await walk(root.id, root.name);
   }
 
-  return { tree: tree, folders: folders, folder: folder, scan: scan, doc: doc, upload: upload, replace: replace, find: find, tabs: tabs, getClient: getClient };
+  return { children: children, tree: tree, folders: folders, folder: folder, scan: scan, doc: doc, upload: upload, replace: replace, find: find, tabs: tabs, getClient: getClient };
 };

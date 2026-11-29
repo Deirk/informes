@@ -166,3 +166,6 @@ Fotos por espacio (/generation)
 - Orientación para todos los archivos: todas verticales (por defecto), respetar la de cada sección, o todas horizontales. Las imágenes y tablas se reducen para caber en la página.
 - Exporta a Word (un archivo, o un zip con la estructura de carpetas si son varios) o envía copias a Drive en la misma carpeta de cada original, con el nombre terminado en (estilo). El original no se toca.
 - Ruta nueva en el servidor: GET /api/drive/tree. Página: /estilo.
+
+/estilo: lectura por niveles
+- Antes la lista pedía todo el árbol en una sola llamada y, en carpetas grandes, tardaba más que el límite de Cloudflare (error 502). Ahora el navegador lee carpeta por carpeta (6 a la vez, con reintentos y un contador de avance). Ruta nueva: GET /api/drive/children?folderId=

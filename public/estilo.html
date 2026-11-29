@@ -194,6 +194,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
   async function api(path, opt) {
     var r = await fetch(path, opt || {});
     if (r.status === 401) { location.href = '/login'; throw new Error('Sesión no iniciada'); }
+    if (r.status === 502 || r.status === 503 || r.status === 504) throw new Error('El servidor tardó demasiado o se reinició (error ' + r.status + '). Intenta de nuevo.');
     if (!r.ok) { var m = '', raw = ''; try { raw = await r.text(); m = JSON.parse(raw).error; } catch (e) {} throw new Error(m || ('Error ' + r.status + (raw ? ': ' + raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) : ''))); }
     return r;
   }
@@ -475,14 +476,51 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     node.folders.forEach(function (c) { out = out.concat(filesIn(c, filt)); });
     return out;
   }
+  async function crawl(rootInfo) {
+    var rootN = { id: rootInfo.id, name: rootInfo.name, folders: [], files: [] };
+    var queue = [rootN], active = 0, seen = 0, failed = 0;
+    await new Promise(function (resolve, reject) {
+      var pump = function () {
+        while (active < 6 && queue.length) {
+          var n = queue.shift(); active += 1;
+          (async function (node) {
+            var j = null, lastErr = null;
+            for (var t = 0; t < 3 && !j; t++) {
+              try { j = await (await api('/api/drive/children?folderId=' + encodeURIComponent(node.id))).json(); }
+              catch (e) { lastErr = e; await new Promise(function (r) { setTimeout(r, 500 * (t + 1)); }); }
+            }
+            if (!j) { if (node === rootN) { reject(lastErr); return; } failed += 1; node.failed = true; }
+            else {
+              (j.files || []).forEach(function (f) { node.files.push(f); });
+              (j.folders || []).forEach(function (c) { var k = { id: c.id, name: c.name, folders: [], files: [] }; node.folders.push(k); queue.push(k); });
+            }
+            seen += 1; E.progress = seen + ' carpetas leídas, ' + (queue.length + active - 1) + ' pendientes';
+            if (seen % 3 === 0) render();
+            active -= 1; pump();
+          })(n);
+        }
+        if (!active && !queue.length) resolve();
+      };
+      pump();
+    });
+    var cmp = function (a, b) { return String(a.name).localeCompare(String(b.name), 'es', { numeric: true, sensitivity: 'base' }); };
+    var prune = function (n) {
+      n.folders.forEach(prune);
+      n.folders = n.folders.filter(function (c) { return c.files.length || c.folders.length; }).sort(cmp);
+      n.files.sort(cmp);
+    };
+    prune(rootN);
+    return { tree: rootN, failed: failed };
+  }
   async function loadTree() {
     if (!E.folder) return;
-    E.loading = true; E.err = ''; E.msg = ''; E.results = []; render();
+    E.loading = true; E.err = ''; E.msg = ''; E.results = []; E.progress = 'Leyendo…'; render();
     try {
-      var t = await (await api('/api/drive/tree?folderId=' + encodeURIComponent(E.folder.id))).json();
-      files = {}; E.sel = {}; E.open = {}; E.open[t.id] = true;
-      indexTree(t, []);
-      E.tree = t;
+      var r = await crawl({ id: E.folder.id, name: E.folder.name.split(' / ').pop() });
+      files = {}; E.sel = {}; E.open = {}; E.open[r.tree.id] = true;
+      indexTree(r.tree, []);
+      E.tree = r.tree;
+      if (r.failed) E.err = 'No pude leer ' + r.failed + ' subcarpeta' + (r.failed === 1 ? '' : 's') + '. Pulsa "Actualizar lista" para reintentar.';
     } catch (e) { E.err = e.message; E.tree = null; }
     E.loading = false; render();
   }
@@ -598,7 +636,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     var drive = h('section', { class: 'drive' }, kids);
 
     var treeKids = [h('h2', { text: '2. Documentos' })];
-    if (E.loading) treeKids.push(h('p', { class: 'hint', text: 'Leyendo la carpeta y sus subcarpetas…' }));
+    if (E.loading) treeKids.push(h('p', { class: 'hint', text: 'Leyendo la carpeta y sus subcarpetas… ' + (E.progress || '') }));
     else if (!E.tree) treeKids.push(h('p', { class: 'hint', text: E.folder ? 'Pulsa "Leer carpeta" para ver los documentos.' : 'Elige primero una carpeta.' }));
     else {
       var total = filesIn(E.tree, '').length;
