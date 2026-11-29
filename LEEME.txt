@@ -159,3 +159,10 @@ Llenar informe (en /generation)
 Fotos por espacio (/generation)
 - El módulo "Fotos por espacio" trae la lista de espacios vacía. Se añaden uno a uno, se quitan con la x, o se carga la lista de apartamento (pasillo, sala comedor, cocina, hall, alcobas, baños...). La lista se edita en el formato y también en el paso de llenado.
 - En el llenado hay una zona de fotos por cada espacio; en el Word cada foto va en su propia página con el nombre del espacio como título.
+
+/estilo (nuevo)
+- Eliges una carpeta de Drive, la página lee todas las subcarpetas y lista los Word y Google Docs en árbol (con casillas por carpeta y por archivo, y buscador).
+- Aplica a los marcados el estilo de los informes sin reconstruir el contenido: Calibri, títulos en negrita con línea naranja, hoja carta con los márgenes de los informes, viñetas y pie "Página X de Y". Se conservan textos, imágenes y tablas.
+- Orientación para todos los archivos: todas verticales (por defecto), respetar la de cada sección, o todas horizontales. Las imágenes y tablas se reducen para caber en la página.
+- Exporta a Word (un archivo, o un zip con la estructura de carpetas si son varios) o envía copias a Drive en la misma carpeta de cada original, con el nombre terminado en (estilo). El original no se toca.
+- Ruta nueva en el servidor: GET /api/drive/tree. Página: /estilo.

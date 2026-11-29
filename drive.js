@@ -287,5 +287,26 @@ module.exports = function createDrive(cfg, root, deps) {
     return { google: true, tabs: flattenTabs(j.tabs, 0, []) };
   }
 
-  return { folders: folders, folder: folder, scan: scan, doc: doc, upload: upload, replace: replace, find: find, tabs: tabs, getClient: getClient };
+  async function tree(folderId) {
+    await guard(folderId);
+    const root = await folder(folderId);
+    let calls = 0;
+    async function walk(id, name) {
+      calls += 1;
+      if (calls > 600) throw new Error('La carpeta tiene demasiadas subcarpetas. Elige una más específica.');
+      const children = await listAll(q(["'" + id + "' in parents", 'trashed=false']), 'id,name,mimeType,modifiedTime');
+      const node = { id: id, name: name, folders: [], files: [] };
+      for (const f of children) {
+        if (f.mimeType === FOLDER) node.folders.push(await walk(f.id, f.name));
+        else if (f.mimeType === GDOC || f.mimeType === DOCX) node.files.push({ id: f.id, name: f.name, google: f.mimeType === GDOC, modifiedTime: f.modifiedTime });
+      }
+      node.folders = node.folders.filter((x) => x.files.length || x.folders.length);
+      node.folders.sort((a, b) => natural(a.name, b.name));
+      node.files.sort((a, b) => natural(a.name, b.name));
+      return node;
+    }
+    return await walk(root.id, root.name);
+  }
+
+  return { tree: tree, folders: folders, folder: folder, scan: scan, doc: doc, upload: upload, replace: replace, find: find, tabs: tabs, getClient: getClient };
 };

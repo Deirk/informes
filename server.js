@@ -187,6 +187,7 @@ async function handle(req, res) {
   if (parts[0] === 'api' && parts[1] === 'drive') {
     try {
       if (parts[2] === 'folders') return send(res, 200, await drive.folders(url.searchParams.get('parent') || 'root'));
+      if (parts[2] === 'tree') return send(res, 200, await drive.tree(url.searchParams.get('folderId') || ''));
       if (parts[2] === 'folder') return send(res, 200, await drive.folder(url.searchParams.get('ref')));
       if (parts[2] === 'find') return send(res, 200, await drive.find(url.searchParams.get('folderId') || '', url.searchParams.get('name') || ''));
       if (parts[2] === 'tabs') {
@@ -224,6 +225,7 @@ async function handle(req, res) {
     }
   }
 
+  if (method === 'GET' && (p === '/estilo' || p === '/estilo/')) return serveStatic(res, '/estilo.html');
   if (method === 'GET' && (p === '/generation' || p === '/generation/')) return serveStatic(res, '/generation.html');
   if (method === 'GET') return serveStatic(res, p);
   fail(res, 404, 'No encontrado');
