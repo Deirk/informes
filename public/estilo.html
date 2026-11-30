@@ -160,6 +160,20 @@ body.fillmode .wrap { max-width: none; gap: 0; }
 .rrow.error { border-color: var(--warn); } .rrow.error span { color: var(--warn); }
 .rrow.listo, .rrow.guardado { border-color: var(--accent); }
 .hint { color: var(--muted); margin: 0; font-size: 13px; }
+.seclabel { display: flex; flex-direction: column; gap: 2px; }
+.srows { display: flex; flex-direction: column; gap: 8px; }
+.srow { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.srow-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.srow-head b { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.seclist { display: flex; flex-direction: column; gap: 2px; max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: var(--surface2); }
+.secrow { display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 6px; flex-wrap: wrap; }
+.secrow.custom { background: var(--chip); }
+.secn { width: 26px; color: var(--muted); font-size: 12px; text-align: right; }
+.sect { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.secm { color: var(--muted); font-size: 12px; }
+.segs { display: inline-flex; border: 1px solid var(--line-2, var(--line)); border-radius: 999px; overflow: hidden; }
+.seg { border: 0; background: var(--surface); color: var(--ink); padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.seg.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 </style>
 </head><body>
 <div class="wrap" id="app"></div>
@@ -173,8 +187,8 @@ body.fillmode .wrap { max-width: none; gap: 0; }
   var CTNS = 'http://schemas.openxmlformats.org/package/2006/content-types';
   var NAVY = '1A1A1A', ACCENT = 'FBAA11', GRAY = '5F5F5F', INK = '1F1F1F', FONT = 'Calibri';
   var root = document.getElementById('app');
-  var E = { folder: null, tree: null, loading: false, sel: {}, open: {}, filter: '', orient: 'v', firstBlank: true, busy: false, err: '', msg: '', results: [], pick: { open: false, stack: [], folders: [], loading: false } };
-  var files = {};
+  var E = { folder: null, tree: null, loading: false, sel: {}, open: {}, filter: '', orient: 'v', firstBlank: true, busy: false, err: '', msg: '', results: [], pick: { open: false, stack: [], folders: [], loading: false }, over: {}, expand: {}, detail: {} };
+  var files = {}, bufs = {};
 
   function h(tag, attrs, kids) {
     var el = document.createElement(tag);
@@ -285,6 +299,8 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     var w = pg ? +wattr(pg, 'w') : 12240, hh = pg ? +wattr(pg, 'h') : 15840;
     var wasLand = pg ? (wattr(pg, 'orient') === 'landscape' || w > hh) : false;
     var land = opt.orient === 'h' ? true : opt.orient === 'keep' ? wasLand : false;
+    var ov = opt.over && opt.over[opt.idx];
+    if (ov === 'h') land = true; else if (ov === 'v') land = false;
     removeAll(sect, ['headerReference', 'footerReference', 'titlePg', 'pgSz', 'pgMar']);
     var pgN = mk(doc, 'pgSz', { w: land ? 15840 : 12240, h: land ? 12240 : 15840 });
     if (land) pgN.setAttributeNS(WNS, 'w:orient', 'landscape');
@@ -412,6 +428,36 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     }
     return n;
   }
+  function firstText(els) {
+    for (var i = 0; i < els.length; i++) {
+      var t = Array.prototype.map.call(els[i].getElementsByTagNameNS(WNS, 't'), function (x) { return x.textContent; }).join('').replace(/\s+/g, ' ').trim();
+      if (t) return t.length > 80 ? t.slice(0, 80) + '…' : t;
+    }
+    return '';
+  }
+  async function analyze(buf) {
+    var zip = await JSZip.loadAsync(buf);
+    var f = zip.file('word/document.xml');
+    if (!f) throw new Error('No es un Word válido.');
+    var doc = parseXml(await f.async('string'));
+    var body = doc.getElementsByTagNameNS(WNS, 'body')[0];
+    var pending = [], secs = [];
+    var close = function (sect) {
+      var pg = wq(sect, 'pgSz');
+      var w = pg ? +wattr(pg, 'w') : 12240, hh = pg ? +wattr(pg, 'h') : 15840;
+      var land = pg ? (wattr(pg, 'orient') === 'landscape' || w > hh) : false;
+      var imgs = 0; pending.forEach(function (el) { imgs += el.getElementsByTagNameNS(WNS, 'drawing').length + el.getElementsByTagNameNS(WNS, 'pict').length; });
+      secs.push({ title: firstText(pending) || '(sin texto)', imgs: imgs, land: land });
+      pending = [];
+    };
+    Array.prototype.slice.call(body.children).forEach(function (el) {
+      if (el.namespaceURI === WNS && el.localName === 'sectPr') { close(el); return; }
+      pending.push(el);
+      if (el.namespaceURI === WNS && el.localName === 'p') { var pp = wq(el, 'pPr'), sp = pp && wq(pp, 'sectPr'); if (sp) close(sp); }
+    });
+    if (pending.length && !wq(body, 'sectPr')) close(mk(doc, 'sectPr'));
+    return secs;
+  }
   async function restyle(buf, opt) {
     var zip = await JSZip.loadAsync(buf);
     var docF = zip.file('word/document.xml');
@@ -424,6 +470,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     replacePadding(body, doc);
     var pending = [], first = true, counts = { sec: 0, land: 0 };
     var closeSect = function (sect) {
+      opt.idx = counts.sec;
       var land = sectionFor(sect, doc, opt, first);
       first = false; counts.sec += 1; if (land) counts.land += 1;
       pending.forEach(function (el) { fitContent(el, land); });
@@ -476,7 +523,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     node.folders.forEach(function (c) { out = out.concat(filesIn(c, filt)); });
     return out;
   }
-  async function crawl(rootInfo) {
+  async function crawl(rootInfo, fresh) {
     var rootN = { id: rootInfo.id, name: rootInfo.name, folders: [], files: [] };
     var queue = [rootN], active = 0, seen = 0, failed = 0;
     await new Promise(function (resolve, reject) {
@@ -486,7 +533,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
           (async function (node) {
             var j = null, lastErr = null;
             for (var t = 0; t < 3 && !j; t++) {
-              try { j = await (await api('/api/drive/children?folderId=' + encodeURIComponent(node.id))).json(); }
+              try { j = await (await api('/api/drive/children?folderId=' + encodeURIComponent(node.id) + (fresh ? '&fresh=1' : ''))).json(); }
               catch (e) { lastErr = e; await new Promise(function (r) { setTimeout(r, 500 * (t + 1)); }); }
             }
             if (!j) { if (node === rootN) { reject(lastErr); return; } failed += 1; node.failed = true; }
@@ -512,15 +559,50 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     prune(rootN);
     return { tree: rootN, failed: failed };
   }
-  async function loadTree() {
-    if (!E.folder) return;
-    E.loading = true; E.err = ''; E.msg = ''; E.results = []; E.progress = 'Leyendo…'; render();
+  var IDB = null;
+  function idb(cb) {
+    if (IDB) { cb(IDB); return; }
     try {
-      var r = await crawl({ id: E.folder.id, name: E.folder.name.split(' / ').pop() });
-      files = {}; E.sel = {}; E.open = {}; E.open[r.tree.id] = true;
-      indexTree(r.tree, []);
-      E.tree = r.tree;
+      var rq = indexedDB.open('hya-estilo', 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('trees'); };
+      rq.onsuccess = function () { IDB = rq.result; cb(IDB); };
+      rq.onerror = function () { cb(null); };
+    } catch (e) { cb(null); }
+  }
+  function cacheGet(id) {
+    return new Promise(function (res) {
+      idb(function (db) {
+        if (!db) { res(null); return; }
+        try { var g = db.transaction('trees').objectStore('trees').get(id); g.onsuccess = function () { res(g.result || null); }; g.onerror = function () { res(null); }; } catch (e) { res(null); }
+      });
+    });
+  }
+  function cachePut(id, tree) {
+    idb(function (db) { if (!db) return; try { db.transaction('trees', 'readwrite').objectStore('trees').put({ tree: tree, at: Date.now() }, id); } catch (e) {} });
+  }
+  function applyTree(tree) {
+    files = {}; bufs = {}; E.over = {}; E.expand = {}; E.detail = {}; E.sel = {}; E.open = {}; E.open[tree.id] = true;
+    indexTree(tree, []);
+    E.tree = tree;
+  }
+  function stamp(at) {
+    var d = new Date(at), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  async function loadTree(force) {
+    if (!E.folder) return;
+    E.err = ''; E.msg = ''; E.results = [];
+    if (!force) {
+      var hit = await cacheGet(E.folder.id);
+      if (hit && hit.tree) { applyTree(hit.tree); E.cachedAt = hit.at; render(); return; }
+    }
+    E.loading = true; E.progress = 'Leyendo…'; render();
+    try {
+      var r = await crawl({ id: E.folder.id, name: E.folder.name.split(' / ').pop() }, !!force);
+      applyTree(r.tree);
+      E.cachedAt = Date.now();
       if (r.failed) E.err = 'No pude leer ' + r.failed + ' subcarpeta' + (r.failed === 1 ? '' : 's') + '. Pulsa "Actualizar lista" para reintentar.';
+      else cachePut(E.folder.id, r.tree);
     } catch (e) { E.err = e.message; E.tree = null; }
     E.loading = false; render();
   }
@@ -537,7 +619,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
   function useFolder() {
     var c = E.pick.stack[E.pick.stack.length - 1]; if (!c) return;
     E.folder = { id: c.id, name: E.pick.stack.map(function (x) { return x.name; }).join(' / ') };
-    E.pick.open = false; saveE(); loadTree();
+    E.pick.open = false; saveE(); loadTree(false);
   }
   function selCount() { return Object.keys(E.sel).length; }
   function setSel(list, on) { list.forEach(function (f) { if (on) E.sel[f.id] = true; else delete E.sel[f.id]; }); render(); }
@@ -573,6 +655,50 @@ body.fillmode .wrap { max-width: none; gap: 0; }
 
   function selected() { return Object.keys(E.sel).map(function (id) { return files[id]; }).filter(Boolean); }
   function outName(f) { return f.name.replace(/\.docx$/i, '') + ' (estilo)'; }
+  async function getBuf(f) {
+    if (!bufs[f.id]) bufs[f.id] = await (await api('/api/drive/file?id=' + encodeURIComponent(f.id))).arrayBuffer();
+    return bufs[f.id];
+  }
+  async function loadSections(f) {
+    var D = E.detail[f.id] = { loading: true, secs: null, err: '' }; E.expand[f.id] = true; render();
+    try { D.secs = await analyze(await getBuf(f)); } catch (e) { D.err = e.message; }
+    D.loading = false; render();
+  }
+  function ruleLand(sec) { return E.orient === 'h' ? true : E.orient === 'keep' ? sec.land : false; }
+  function sectionsPanel(f) {
+    var D = E.detail[f.id], ov = E.over[f.id] || {};
+    var nOv = Object.keys(ov).length;
+    var head = h('div', { class: 'srow-head' }, [h('b', { text: f.name }),
+      h('span', { class: 'hint', text: D && D.secs ? D.secs.length + ' secciones' + (nOv ? ', ' + nOv + ' con orientación propia' : '') : '' }),
+      h('button', { class: 'btn sm', type: 'button', disabled: D && D.loading ? true : null, onclick: function () { if (D && D.secs) { E.expand[f.id] = !E.expand[f.id]; render(); } else loadSections(f); } }, [D && D.secs ? (E.expand[f.id] ? 'Ocultar secciones' : 'Ver secciones') : (D && D.loading ? 'Leyendo…' : 'Elegir por sección')])]);
+    var kids = [head];
+    if (D && D.err) kids.push(h('div', { class: 'note err', text: D.err }));
+    if (D && D.secs && E.expand[f.id]) {
+      kids.push(h('div', { class: 'drow' }, [
+        h('button', { class: 'btn sm', type: 'button', onclick: function () { var o = {}; D.secs.forEach(function (x, i) { o[i] = 'v'; }); E.over[f.id] = o; render(); } }, ['Todas verticales']),
+        h('button', { class: 'btn sm', type: 'button', onclick: function () { var o = {}; D.secs.forEach(function (x, i) { o[i] = 'h'; }); E.over[f.id] = o; render(); } }, ['Todas horizontales']),
+        h('button', { class: 'btn sm', type: 'button', onclick: function () { delete E.over[f.id]; render(); } }, ['Volver a la regla general'])]));
+      kids.push(h('div', { class: 'seclist' }, D.secs.map(function (sec, i) {
+        var cur = ov[i] || (ruleLand(sec) ? 'h' : 'v'), custom = !!ov[i];
+        var mkBtn = function (val, label) {
+          return h('button', { class: 'seg' + (cur === val ? ' on' : ''), type: 'button', 'aria-pressed': cur === val ? 'true' : 'false', onclick: function () {
+            var o = E.over[f.id] = E.over[f.id] || {};
+            if (!custom && cur === val) { render(); return; }
+            if (val === (ruleLand(sec) ? 'h' : 'v')) delete o[i]; else o[i] = val;
+            if (!Object.keys(o).length) delete E.over[f.id];
+            render();
+          } }, [label]);
+        };
+        return h('div', { class: 'secrow' + (custom ? ' custom' : '') }, [
+          h('span', { class: 'secn', text: String(i + 1) }),
+          h('span', { class: 'sect', text: sec.title }),
+          h('span', { class: 'secm', text: (sec.imgs ? sec.imgs + (sec.imgs === 1 ? ' imagen' : ' imágenes') + ' · ' : '') + 'original ' + (sec.land ? 'horizontal' : 'vertical') }),
+          h('span', { class: 'segs' }, [mkBtn('v', 'Vertical'), mkBtn('h', 'Horizontal')])
+        ]);
+      })));
+    }
+    return h('div', { class: 'srow' }, kids);
+  }
   async function runAll(mode) {
     var list = selected();
     if (!list.length || E.busy) return;
@@ -583,8 +709,8 @@ body.fillmode .wrap { max-width: none; gap: 0; }
       var f = list[i], r = E.results[i];
       r.state = 'procesando'; render();
       try {
-        var buf = await (await api('/api/drive/file?id=' + encodeURIComponent(f.id))).arrayBuffer();
-        var res = await restyle(buf, opt);
+        var buf = await getBuf(f);
+        var res = await restyle(buf, { orient: opt.orient, firstBlank: opt.firstBlank, over: E.over[f.id] });
         r.info = res.sec + (res.sec === 1 ? ' sección' : ' secciones') + (res.land ? ', ' + res.land + ' horizontal' + (res.land === 1 ? '' : 'es') : ', todas verticales');
         if (mode === 'drive') {
           var j = await (await api('/api/drive/copy?folderId=' + encodeURIComponent(f.folderId) + '&name=' + encodeURIComponent(outName(f)), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: res.blob })).json();
@@ -624,7 +750,8 @@ body.fillmode .wrap { max-width: none; gap: 0; }
       h('div', { class: 'drow' }, [
         h('button', { class: 'btn', type: 'button', onclick: openPicker }, [E.folder ? 'Cambiar carpeta' : 'Elegir carpeta']),
         h('span', { class: 'dfolder', text: E.folder ? E.folder.name : 'Sin carpeta elegida' }),
-        E.folder ? h('button', { class: 'btn', type: 'button', disabled: E.loading ? true : null, onclick: loadTree }, [E.tree ? 'Actualizar lista' : 'Leer carpeta']) : null
+        E.folder ? h('button', { class: 'btn', type: 'button', disabled: E.loading ? true : null, onclick: function () { loadTree(true); } }, [E.tree ? 'Actualizar lista' : 'Leer carpeta']) : null,
+        E.folder && E.tree && E.cachedAt ? h('span', { class: 'hint', text: 'Lista guardada el ' + stamp(E.cachedAt) }) : null
       ])];
     if (P.open) {
       kids.push(h('div', { class: 'picker' }, [
@@ -662,6 +789,8 @@ body.fillmode .wrap { max-width: none; gap: 0; }
       h('p', { class: 'hint', text: 'Se aplica el estilo de los informes: Calibri, títulos en negrita con línea naranja, hoja carta con márgenes de los informes, viñetas y pie "Página X de Y". El contenido, las imágenes y las tablas se conservan.' }),
       h('div', { class: 'drow' }, [h('label', { class: 'f', style: 'min-width:260px' }, ['Orientación', orient]),
         h('label', { class: 'chk', for: 'fb' }, [fb, 'Primera página sin numeración (portada)'])]),
+      n ? h('div', { class: 'seclabel' }, [h('b', { text: 'Orientación por documento' }), h('span', { class: 'hint', text: 'La regla de arriba aplica a todos. Aquí puedes ver las secciones de cada archivo y cambiar la orientación de las que quieras.' })]) : null,
+      n ? h('div', { class: 'srows' }, selected().map(sectionsPanel)) : null,
       h('div', { class: 'drow' }, [
         h('button', { class: 'btn main', type: 'button', disabled: !n || E.busy ? true : null, onclick: function () { runAll('docx'); } }, [n > 1 ? 'Descargar ' + n + ' Word (zip)' : 'Descargar Word']),
         h('button', { class: 'btn', type: 'button', disabled: !n || E.busy ? true : null, title: 'Sube cada documento con estilo a su misma carpeta, con el nombre terminado en (estilo). El original no se toca.', onclick: function () { runAll('drive'); } }, ['Enviar copia a Drive'])]),
@@ -675,7 +804,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
       drive, treeP, optP].forEach(function (x) { root.appendChild(x); });
   }
   render();
-  if (E.folder) loadTree();
+  if (E.folder) loadTree(false);
 })();
 
 </script>

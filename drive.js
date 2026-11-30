@@ -287,8 +287,16 @@ module.exports = function createDrive(cfg, root, deps) {
     return { google: true, tabs: flattenTabs(j.tabs, 0, []) };
   }
 
-  async function children(folderId) {
+  const childCache = new Map();
+  async function children(folderId, fresh) {
     await guard(folderId);
+    const hit = childCache.get(folderId);
+    if (!fresh && hit && Date.now() - hit.t < 30 * 60 * 1000) return hit.data;
+    const data = await childrenLive(folderId);
+    childCache.set(folderId, { t: Date.now(), data: data });
+    return data;
+  }
+  async function childrenLive(folderId) {
     const list = await listAll(q(["'" + folderId + "' in parents", 'trashed=false']), 'id,name,mimeType,modifiedTime');
     return {
       folders: list.filter((f) => f.mimeType === FOLDER).map((f) => ({ id: f.id, name: f.name })),

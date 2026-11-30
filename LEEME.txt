@@ -169,3 +169,7 @@ Fotos por espacio (/generation)
 
 /estilo: lectura por niveles
 - Antes la lista pedía todo el árbol en una sola llamada y, en carpetas grandes, tardaba más que el límite de Cloudflare (error 502). Ahora el navegador lee carpeta por carpeta (6 a la vez, con reintentos y un contador de avance). Ruta nueva: GET /api/drive/children?folderId=
+
+/estilo: orientación por sección y caché
+- Cada archivo marcado tiene "Elegir por sección": lista sus secciones (título, imágenes, orientación original) y cada una se pone vertical u horizontal. Lo que no cambies sigue la regla general. En un Google Doc, cada pestaña es una sección.
+- La lista de carpetas se guarda en el navegador (IndexedDB): al volver a entrar no se llama a Drive, y se muestra la fecha en que se guardó. "Actualizar lista" vuelve a leer todo. Además el servidor recuerda cada carpeta 30 minutos.

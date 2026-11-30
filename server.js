@@ -187,7 +187,7 @@ async function handle(req, res) {
   if (parts[0] === 'api' && parts[1] === 'drive') {
     try {
       if (parts[2] === 'folders') return send(res, 200, await drive.folders(url.searchParams.get('parent') || 'root'));
-      if (parts[2] === 'children') return send(res, 200, await drive.children(url.searchParams.get('folderId') || ''));
+      if (parts[2] === 'children') return send(res, 200, await drive.children(url.searchParams.get('folderId') || '', url.searchParams.get('fresh') === '1'));
       if (parts[2] === 'tree') return send(res, 200, await drive.tree(url.searchParams.get('folderId') || ''));
       if (parts[2] === 'folder') return send(res, 200, await drive.folder(url.searchParams.get('ref')));
       if (parts[2] === 'find') return send(res, 200, await drive.find(url.searchParams.get('folderId') || '', url.searchParams.get('name') || ''));
