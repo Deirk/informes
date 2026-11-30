@@ -174,6 +174,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
 .segs { display: inline-flex; border: 1px solid var(--line-2, var(--line)); border-radius: 999px; overflow: hidden; }
 .seg { border: 0; background: var(--surface); color: var(--ink); padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .seg.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.srow textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); width: 100%; box-sizing: border-box; }
 </style>
 </head><body>
 <div class="wrap" id="app"></div>
@@ -187,7 +188,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
   var CTNS = 'http://schemas.openxmlformats.org/package/2006/content-types';
   var NAVY = '1A1A1A', ACCENT = 'FBAA11', GRAY = '5F5F5F', INK = '1F1F1F', FONT = 'Calibri';
   var root = document.getElementById('app');
-  var E = { folder: null, tree: null, loading: false, sel: {}, open: {}, filter: '', orient: 'v', firstBlank: true, busy: false, err: '', msg: '', results: [], pick: { open: false, stack: [], folders: [], loading: false }, over: {}, expand: {}, detail: {} };
+  var E = { folder: null, tree: null, loading: false, sel: {}, open: {}, filter: '', orient: 'v', firstBlank: true, busy: false, err: '', msg: '', results: [], pick: { open: false, stack: [], folders: [], loading: false }, over: {}, expand: {}, detail: {}, names: {} };
   var files = {}, bufs = {};
 
   function h(tag, attrs, kids) {
@@ -428,6 +429,18 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     }
     return n;
   }
+  function titleOf(els, heads) {
+    var hs = [];
+    els.forEach(function (el) {
+      if (hs.length >= 2 || el.localName !== 'p') return;
+      var pp = wq(el, 'pPr'), ps = pp && wq(pp, 'pStyle');
+      if (!ps || !heads[wattr(ps, 'val')]) return;
+      var t = Array.prototype.map.call(el.getElementsByTagNameNS(WNS, 't'), function (x) { return x.textContent; }).join('').replace(/\s+/g, ' ').trim();
+      if (t) hs.push(t);
+    });
+    var out = hs.length ? hs.join(' · ') : firstText(els);
+    return out.length > 90 ? out.slice(0, 90) + '…' : out;
+  }
   function firstText(els) {
     for (var i = 0; i < els.length; i++) {
       var t = Array.prototype.map.call(els[i].getElementsByTagNameNS(WNS, 't'), function (x) { return x.textContent; }).join('').replace(/\s+/g, ' ').trim();
@@ -435,19 +448,79 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     }
     return '';
   }
+  function pageBreakOnly(p) {
+    if (p.namespaceURI !== WNS || p.localName !== 'p') return false;
+    var brs = Array.prototype.filter.call(p.getElementsByTagNameNS(WNS, 'br'), function (b) { return wattr(b, 'type') === 'page'; });
+    if (!brs.length) return false;
+    var txt = Array.prototype.map.call(p.getElementsByTagNameNS(WNS, 't'), function (t) { return t.textContent; }).join('');
+    if (txt.trim()) return false;
+    return !p.getElementsByTagNameNS(WNS, 'drawing').length && !p.getElementsByTagNameNS(WNS, 'pict').length;
+  }
+  function segmentize(body, doc) {
+    var kids = Array.prototype.slice.call(body.children);
+    var origSect = 0;
+    kids.forEach(function (el) {
+      if (el.namespaceURI === WNS && el.localName === 'sectPr') origSect += 1;
+      else if (el.localName === 'p') { var pp = wq(el, 'pPr'); if (pp && wq(pp, 'sectPr')) origSect += 1; }
+    });
+    if (origSect >= 3) return;
+    var groups = [], cur = [];
+    kids.forEach(function (el) {
+      cur.push(el);
+      var closes = el.namespaceURI === WNS && el.localName === 'sectPr';
+      if (!closes && el.localName === 'p') { var pp = wq(el, 'pPr'); closes = !!(pp && wq(pp, 'sectPr')); }
+      if (closes) { groups.push(cur); cur = []; }
+    });
+    if (cur.length) groups.push(cur);
+    groups.forEach(function (g) {
+      var last = g[g.length - 1], closing = null;
+      if (last.namespaceURI === WNS && last.localName === 'sectPr') closing = last;
+      else if (last.localName === 'p' && wq(last, 'pPr') && wq(wq(last, 'pPr'), 'sectPr')) closing = wq(wq(last, 'pPr'), 'sectPr');
+      var hasContent = false, prev = null;
+      g.forEach(function (el) {
+        if (el === last && closing) return;
+        var isBreakPara = pageBreakOnly(el), pbb = null;
+        if (el.localName === 'p') { var pp = wq(el, 'pPr'); pbb = pp && wq(pp, 'pageBreakBefore'); }
+        if (isBreakPara || pbb) {
+          if (pbb) pbb.parentNode.removeChild(pbb);
+          if (hasContent && prev) {
+            var sp = closing ? closing.cloneNode(true) : mk(doc, 'sectPr');
+            removeAll(sp, ['type', 'titlePg', 'headerReference', 'footerReference']);
+            sp.insertBefore(mk(doc, 'type', { val: 'nextPage' }), sp.firstChild);
+            var pPr = prev.localName === 'p' && prev.namespaceURI === WNS ? (wq(prev, 'pPr') || prev.insertBefore(mk(doc, 'pPr'), prev.firstChild)) : null;
+            if (pPr && !wq(pPr, 'sectPr') && !wq(pPr, 'pPrChange')) pPr.appendChild(sp);
+            else {
+              var np = mk(doc, 'p'), npp = mk(doc, 'pPr'); npp.appendChild(sp); np.appendChild(npp);
+              prev.parentNode.insertBefore(np, prev.nextSibling); prev = np;
+            }
+            hasContent = false;
+          }
+          if (isBreakPara) { el.parentNode.removeChild(el); return; }
+        }
+        prev = el;
+        var txt = Array.prototype.map.call(el.getElementsByTagNameNS(WNS, 't'), function (t) { return t.textContent; }).join('').trim();
+        if (txt || el.getElementsByTagNameNS(WNS, 'drawing').length || el.getElementsByTagNameNS(WNS, 'pict').length || el.localName === 'tbl') hasContent = true;
+      });
+    });
+  }
   async function analyze(buf) {
     var zip = await JSZip.loadAsync(buf);
     var f = zip.file('word/document.xml');
     if (!f) throw new Error('No es un Word válido.');
     var doc = parseXml(await f.async('string'));
     var body = doc.getElementsByTagNameNS(WNS, 'body')[0];
+    replacePadding(body, doc);
+    segmentize(body, doc);
+    var heads = {};
+    var stF = zip.file('word/styles.xml');
+    if (stF) { var smap = styleMap(parseXml(await stF.async('string'))); Object.keys(smap).forEach(function (id) { if (/^(heading \d|title)$/.test(smap[id])) heads[id] = true; }); }
     var pending = [], secs = [];
     var close = function (sect) {
       var pg = wq(sect, 'pgSz');
       var w = pg ? +wattr(pg, 'w') : 12240, hh = pg ? +wattr(pg, 'h') : 15840;
       var land = pg ? (wattr(pg, 'orient') === 'landscape' || w > hh) : false;
       var imgs = 0; pending.forEach(function (el) { imgs += el.getElementsByTagNameNS(WNS, 'drawing').length + el.getElementsByTagNameNS(WNS, 'pict').length; });
-      secs.push({ title: firstText(pending) || '(sin texto)', imgs: imgs, land: land });
+      secs.push({ title: titleOf(pending, heads), imgs: imgs, land: land });
       pending = [];
     };
     Array.prototype.slice.call(body.children).forEach(function (el) {
@@ -468,6 +541,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     var names = stDoc ? styleMap(stDoc) : {};
     var body = doc.getElementsByTagNameNS(WNS, 'body')[0];
     replacePadding(body, doc);
+    segmentize(body, doc);
     var pending = [], first = true, counts = { sec: 0, land: 0 };
     var closeSect = function (sect) {
       opt.idx = counts.sec;
@@ -581,7 +655,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     idb(function (db) { if (!db) return; try { db.transaction('trees', 'readwrite').objectStore('trees').put({ tree: tree, at: Date.now() }, id); } catch (e) {} });
   }
   function applyTree(tree) {
-    files = {}; bufs = {}; E.over = {}; E.expand = {}; E.detail = {}; E.sel = {}; E.open = {}; E.open[tree.id] = true;
+    files = {}; bufs = {}; E.over = {}; E.expand = {}; E.detail = {}; E.names = {}; E.sel = {}; E.open = {}; E.open[tree.id] = true;
     indexTree(tree, []);
     E.tree = tree;
   }
@@ -662,6 +736,14 @@ body.fillmode .wrap { max-width: none; gap: 0; }
   async function loadSections(f) {
     var D = E.detail[f.id] = { loading: true, secs: null, err: '' }; E.expand[f.id] = true; render();
     try { D.secs = await analyze(await getBuf(f)); } catch (e) { D.err = e.message; }
+    if (D.secs && f.google) {
+      try {
+        var tj = await (await api('/api/drive/tabs?id=' + encodeURIComponent(f.id))).json();
+        if (tj.error) D.note = 'No pude leer los nombres de las pestañas del documento (' + tj.error + '). Puedes pegarlos a mano.';
+        else if ((tj.tabs || []).length === D.secs.length) { E.names[f.id] = tj.tabs.map(function (t) { return (t.nivel ? '   ' : '') + t.title; }); D.note = 'Nombres tomados de las pestañas del documento.'; }
+        else D.note = 'El documento tiene ' + (tj.tabs || []).length + ' pestañas y se leyeron ' + D.secs.length + ' secciones, así que no pude alinear los nombres. Puedes pegarlos a mano.';
+      } catch (e) { D.note = 'No pude leer los nombres de las pestañas (' + e.message + '). Puedes pegarlos a mano.'; }
+    } else if (D.secs && !f.google) D.note = 'Un archivo Word no trae los nombres de las pestañas. Si no ves el nombre de una sección, puedes pegarlos a mano.';
     D.loading = false; render();
   }
   function ruleLand(sec) { return E.orient === 'h' ? true : E.orient === 'keep' ? sec.land : false; }
@@ -673,11 +755,21 @@ body.fillmode .wrap { max-width: none; gap: 0; }
       h('button', { class: 'btn sm', type: 'button', disabled: D && D.loading ? true : null, onclick: function () { if (D && D.secs) { E.expand[f.id] = !E.expand[f.id]; render(); } else loadSections(f); } }, [D && D.secs ? (E.expand[f.id] ? 'Ocultar secciones' : 'Ver secciones') : (D && D.loading ? 'Leyendo…' : 'Elegir por sección')])]);
     var kids = [head];
     if (D && D.err) kids.push(h('div', { class: 'note err', text: D.err }));
+    if (D && D.secs && E.expand[f.id] && D.note) kids.push(h('p', { class: 'hint', text: D.note }));
+    if (D && D.secs && E.expand[f.id] && D.paste) {
+      var ta = h('textarea', { rows: 6, placeholder: 'Un nombre por línea, en el orden de las secciones', 'aria-label': 'Nombres de las secciones' }); ta.value = D.pasteText || ((E.names[f.id] || []).join('\n'));
+      ta.addEventListener('input', function () { D.pasteText = ta.value; });
+      kids.push(ta);
+      kids.push(h('div', { class: 'drow' }, [
+        h('button', { class: 'btn sm main', type: 'button', onclick: function () { var ls = (D.pasteText != null ? D.pasteText : ta.value).split(/\r?\n/).map(function (x) { return x.replace(/\s+$/, ''); }).filter(function (x) { return x.trim(); }); E.names[f.id] = ls; D.note = 'Se aplicaron ' + ls.length + ' nombres a las primeras secciones.'; D.paste = false; render(); } }, ['Aplicar nombres']),
+        h('button', { class: 'btn sm', type: 'button', onclick: function () { D.paste = false; render(); } }, ['Cancelar'])]));
+    }
     if (D && D.secs && E.expand[f.id]) {
       kids.push(h('div', { class: 'drow' }, [
         h('button', { class: 'btn sm', type: 'button', onclick: function () { var o = {}; D.secs.forEach(function (x, i) { o[i] = 'v'; }); E.over[f.id] = o; render(); } }, ['Todas verticales']),
         h('button', { class: 'btn sm', type: 'button', onclick: function () { var o = {}; D.secs.forEach(function (x, i) { o[i] = 'h'; }); E.over[f.id] = o; render(); } }, ['Todas horizontales']),
-        h('button', { class: 'btn sm', type: 'button', onclick: function () { delete E.over[f.id]; render(); } }, ['Volver a la regla general'])]));
+        h('button', { class: 'btn sm', type: 'button', onclick: function () { delete E.over[f.id]; render(); } }, ['Volver a la regla general']),
+        h('button', { class: 'btn sm', type: 'button', onclick: function () { D.paste = true; render(); } }, ['Pegar nombres'])]));
       kids.push(h('div', { class: 'seclist' }, D.secs.map(function (sec, i) {
         var cur = ov[i] || (ruleLand(sec) ? 'h' : 'v'), custom = !!ov[i];
         var mkBtn = function (val, label) {
@@ -691,7 +783,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
         };
         return h('div', { class: 'secrow' + (custom ? ' custom' : '') }, [
           h('span', { class: 'secn', text: String(i + 1) }),
-          h('span', { class: 'sect', text: sec.title }),
+          h('span', { class: 'sect', text: ((E.names[f.id] || [])[i] || sec.title || 'Sección sin título').trim() }),
           h('span', { class: 'secm', text: (sec.imgs ? sec.imgs + (sec.imgs === 1 ? ' imagen' : ' imágenes') + ' · ' : '') + 'original ' + (sec.land ? 'horizontal' : 'vertical') }),
           h('span', { class: 'segs' }, [mkBtn('v', 'Vertical'), mkBtn('h', 'Horizontal')])
         ]);

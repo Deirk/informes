@@ -173,3 +173,7 @@ Fotos por espacio (/generation)
 /estilo: orientación por sección y caché
 - Cada archivo marcado tiene "Elegir por sección": lista sus secciones (título, imágenes, orientación original) y cada una se pone vertical u horizontal. Lo que no cambies sigue la regla general. En un Google Doc, cada pestaña es una sección.
 - La lista de carpetas se guarda en el navegador (IndexedDB): al volver a entrar no se llama a Drive, y se muestra la fecha en que se guardó. "Actualizar lista" vuelve a leer todo. Además el servidor recuerda cada carpeta 30 minutos.
+
+/estilo: secciones en apartamentos y nombres
+- Si el documento trae menos de 3 secciones de Word (caso de los apartamentos, que separan páginas con saltos), cada salto de página ahora es una sección que se puede poner vertical u horizontal por separado. Al exportar, cada una queda como sección propia. Los documentos con muchas secciones (zonas comunes) se leen por sección, como antes.
+- El título de cada sección es su(s) encabezado(s). Si el archivo es un Google Doc, se piden los nombres de las pestañas a la API de Docs y se aplican cuando coincide la cantidad. Si falla o no coincide, o es un .docx, hay un botón "Pegar nombres" (uno por línea).
