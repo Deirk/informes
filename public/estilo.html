@@ -175,6 +175,9 @@ body.fillmode .wrap { max-width: none; gap: 0; }
 .seg { border: 0; background: var(--surface); color: var(--ink); padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .seg.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .srow textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); width: 100%; box-sizing: border-box; }
+.groups { display: flex; flex-direction: column; gap: 6px; }
+.grow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--surface2); }
+.gtxt { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 </style>
 </head><body>
 <div class="wrap" id="app"></div>
@@ -188,7 +191,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
   var CTNS = 'http://schemas.openxmlformats.org/package/2006/content-types';
   var NAVY = '1A1A1A', ACCENT = 'FBAA11', GRAY = '5F5F5F', INK = '1F1F1F', FONT = 'Calibri';
   var root = document.getElementById('app');
-  var E = { folder: null, tree: null, loading: false, sel: {}, open: {}, filter: '', orient: 'v', firstBlank: true, busy: false, err: '', msg: '', results: [], pick: { open: false, stack: [], folders: [], loading: false }, over: {}, expand: {}, detail: {}, names: {} };
+  var E = { folder: null, tree: null, loading: false, sel: {}, open: {}, filter: '', firstBlank: true, busy: false, err: '', msg: '', results: [], pick: { open: false, stack: [], folders: [], loading: false } };
   var files = {}, bufs = {};
 
   function h(tag, attrs, kids) {
@@ -213,8 +216,8 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     if (!r.ok) { var m = '', raw = ''; try { raw = await r.text(); m = JSON.parse(raw).error; } catch (e) {} throw new Error(m || ('Error ' + r.status + (raw ? ': ' + raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) : ''))); }
     return r;
   }
-  function saveE() { try { localStorage.setItem('hya-estilo', JSON.stringify({ folder: E.folder, orient: E.orient, firstBlank: E.firstBlank })); } catch (e) {} }
-  try { var z = JSON.parse(localStorage.getItem('hya-estilo') || 'null'); if (z) { E.folder = z.folder || null; E.orient = z.orient || 'v'; E.firstBlank = z.firstBlank !== false; } } catch (e) {}
+  function saveE() { try { localStorage.setItem('hya-estilo', JSON.stringify({ folder: E.folder, firstBlank: E.firstBlank })); } catch (e) {} }
+  try { var z = JSON.parse(localStorage.getItem('hya-estilo') || 'null'); if (z) { E.folder = z.folder || null; E.firstBlank = z.firstBlank !== false; } } catch (e) {}
 
   function wq(el, name) {
     for (var i = 0; i < el.children.length; i++) { var c = el.children[i]; if (c.namespaceURI === WNS && c.localName === name) return c; }
@@ -299,9 +302,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     var pg = wq(sect, 'pgSz');
     var w = pg ? +wattr(pg, 'w') : 12240, hh = pg ? +wattr(pg, 'h') : 15840;
     var wasLand = pg ? (wattr(pg, 'orient') === 'landscape' || w > hh) : false;
-    var land = opt.orient === 'h' ? true : opt.orient === 'keep' ? wasLand : false;
-    var ov = opt.over && opt.over[opt.idx];
-    if (ov === 'h') land = true; else if (ov === 'v') land = false;
+    var land = FORCE.has(sect);
     removeAll(sect, ['headerReference', 'footerReference', 'titlePg', 'pgSz', 'pgMar']);
     var pgN = mk(doc, 'pgSz', { w: land ? 15840 : 12240, h: land ? 12240 : 15840 });
     if (land) pgN.setAttributeNS(WNS, 'w:orient', 'landscape');
@@ -429,107 +430,98 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     }
     return n;
   }
-  function titleOf(els, heads) {
-    var hs = [];
-    els.forEach(function (el) {
-      if (hs.length >= 2 || el.localName !== 'p') return;
-      var pp = wq(el, 'pPr'), ps = pp && wq(pp, 'pStyle');
-      if (!ps || !heads[wattr(ps, 'val')]) return;
-      var t = Array.prototype.map.call(el.getElementsByTagNameNS(WNS, 't'), function (x) { return x.textContent; }).join('').replace(/\s+/g, ' ').trim();
-      if (t) hs.push(t);
-    });
-    var out = hs.length ? hs.join(' · ') : firstText(els);
-    return out.length > 90 ? out.slice(0, 90) + '…' : out;
+  var FORCE = new WeakSet();
+  function paraText(p) { return Array.prototype.map.call(p.getElementsByTagNameNS(WNS, 't'), function (t) { return t.textContent; }).join('').replace(/\s+/g, ' ').trim(); }
+  function isSectEnd(el) {
+    if (el.namespaceURI === WNS && el.localName === 'sectPr') return true;
+    if (el.localName !== 'p') return false;
+    var pp = wq(el, 'pPr');
+    return !!(pp && wq(pp, 'sectPr'));
   }
-  function firstText(els) {
-    for (var i = 0; i < els.length; i++) {
-      var t = Array.prototype.map.call(els[i].getElementsByTagNameNS(WNS, 't'), function (x) { return x.textContent; }).join('').replace(/\s+/g, ' ').trim();
-      if (t) return t.length > 80 ? t.slice(0, 80) + '…' : t;
-    }
-    return '';
+  function hasContent(el) {
+    if (el.localName === 'tbl') return true;
+    if (el.getElementsByTagNameNS(WNS, 'drawing').length || el.getElementsByTagNameNS(WNS, 'pict').length) return true;
+    return !!paraText(el);
+  }
+  function isHeadingPara(p, heads) {
+    var pp = wq(p, 'pPr'), ps = pp && wq(pp, 'pStyle');
+    return !!(ps && heads[wattr(ps, 'val')]);
   }
   function pageBreakOnly(p) {
     if (p.namespaceURI !== WNS || p.localName !== 'p') return false;
     var brs = Array.prototype.filter.call(p.getElementsByTagNameNS(WNS, 'br'), function (b) { return wattr(b, 'type') === 'page'; });
-    if (!brs.length) return false;
-    var txt = Array.prototype.map.call(p.getElementsByTagNameNS(WNS, 't'), function (t) { return t.textContent; }).join('');
-    if (txt.trim()) return false;
-    return !p.getElementsByTagNameNS(WNS, 'drawing').length && !p.getElementsByTagNameNS(WNS, 'pict').length;
+    return brs.length > 0 && !paraText(p) && !p.getElementsByTagNameNS(WNS, 'drawing').length && !p.getElementsByTagNameNS(WNS, 'pict').length;
   }
-  function segmentize(body, doc) {
-    var kids = Array.prototype.slice.call(body.children);
-    var origSect = 0;
-    kids.forEach(function (el) {
-      if (el.namespaceURI === WNS && el.localName === 'sectPr') origSect += 1;
-      else if (el.localName === 'p') { var pp = wq(el, 'pPr'); if (pp && wq(pp, 'sectPr')) origSect += 1; }
+  function insertMemoria(body, doc, names, tabs) {
+    var heads = {}, h1 = null;
+    Object.keys(names).forEach(function (id) { if (/^(heading \d|title)$/.test(names[id])) heads[id] = true; if (names[id] === 'heading 1') h1 = id; });
+    var paras = Array.prototype.filter.call(body.children, function (el) { return el.namespaceURI === WNS && el.localName === 'p'; });
+    var memoRx = /^(\d+[.)]?\s*)?memoria de cantidades\s*$/i;
+    var isMemo = function (p) { var t = paraText(p); return memoRx.test(t) && (isHeadingPara(p, heads) || t === t.toUpperCase()); };
+    var targets = paras.filter(function (p) {
+      var t = paraText(p);
+      return t.length < 45 && /^(\d+[.)]?\s*)?presupuesto\b/i.test(t) && (isHeadingPara(p, heads) || t === t.toUpperCase());
     });
-    if (origSect >= 3) return;
-    var groups = [], cur = [];
-    kids.forEach(function (el) {
-      cur.push(el);
-      var closes = el.namespaceURI === WNS && el.localName === 'sectPr';
-      if (!closes && el.localName === 'p') { var pp = wq(el, 'pPr'); closes = !!(pp && wq(pp, 'sectPr')); }
-      if (closes) { groups.push(cur); cur = []; }
+    var had = 0;
+    targets = targets.filter(function (p) {
+      var el = p.previousElementSibling, steps = 0;
+      while (el && steps < 12) {
+        if (el.localName === 'p' && isMemo(el)) { had += 1; return false; }
+        if (el.localName === 'p' && isHeadingPara(el, heads) && paraText(el)) break;
+        el = el.previousElementSibling; steps += 1;
+      }
+      return true;
     });
-    if (cur.length) groups.push(cur);
-    groups.forEach(function (g) {
-      var last = g[g.length - 1], closing = null;
-      if (last.namespaceURI === WNS && last.localName === 'sectPr') closing = last;
-      else if (last.localName === 'p' && wq(last, 'pPr') && wq(wq(last, 'pPr'), 'sectPr')) closing = wq(wq(last, 'pPr'), 'sectPr');
-      var hasContent = false, prev = null;
-      g.forEach(function (el) {
-        if (el === last && closing) return;
-        var isBreakPara = pageBreakOnly(el), pbb = null;
-        if (el.localName === 'p') { var pp = wq(el, 'pPr'); pbb = pp && wq(pp, 'pageBreakBefore'); }
-        if (isBreakPara || pbb) {
-          if (pbb) pbb.parentNode.removeChild(pbb);
-          if (hasContent && prev) {
-            var sp = closing ? closing.cloneNode(true) : mk(doc, 'sectPr');
-            removeAll(sp, ['type', 'titlePg', 'headerReference', 'footerReference']);
-            sp.insertBefore(mk(doc, 'type', { val: 'nextPage' }), sp.firstChild);
-            var pPr = prev.localName === 'p' && prev.namespaceURI === WNS ? (wq(prev, 'pPr') || prev.insertBefore(mk(doc, 'pPr'), prev.firstChild)) : null;
-            if (pPr && !wq(pPr, 'sectPr') && !wq(pPr, 'pPrChange')) pPr.appendChild(sp);
-            else {
-              var np = mk(doc, 'p'), npp = mk(doc, 'pPr'); npp.appendChild(sp); np.appendChild(npp);
-              prev.parentNode.insertBefore(np, prev.nextSibling); prev = np;
-            }
-            hasContent = false;
-          }
-          if (isBreakPara) { el.parentNode.removeChild(el); return; }
-        }
-        prev = el;
-        var txt = Array.prototype.map.call(el.getElementsByTagNameNS(WNS, 't'), function (t) { return t.textContent; }).join('').trim();
-        if (txt || el.getElementsByTagNameNS(WNS, 'drawing').length || el.getElementsByTagNameNS(WNS, 'pict').length || el.localName === 'tbl') hasContent = true;
-      });
-    });
-  }
-  async function analyze(buf) {
-    var zip = await JSZip.loadAsync(buf);
-    var f = zip.file('word/document.xml');
-    if (!f) throw new Error('No es un Word válido.');
-    var doc = parseXml(await f.async('string'));
-    var body = doc.getElementsByTagNameNS(WNS, 'body')[0];
-    replacePadding(body, doc);
-    segmentize(body, doc);
-    var heads = {};
-    var stF = zip.file('word/styles.xml');
-    if (stF) { var smap = styleMap(parseXml(await stF.async('string'))); Object.keys(smap).forEach(function (id) { if (/^(heading \d|title)$/.test(smap[id])) heads[id] = true; }); }
-    var pending = [], secs = [];
-    var close = function (sect) {
-      var pg = wq(sect, 'pgSz');
-      var w = pg ? +wattr(pg, 'w') : 12240, hh = pg ? +wattr(pg, 'h') : 15840;
-      var land = pg ? (wattr(pg, 'orient') === 'landscape' || w > hh) : false;
-      var imgs = 0; pending.forEach(function (el) { imgs += el.getElementsByTagNameNS(WNS, 'drawing').length + el.getElementsByTagNameNS(WNS, 'pict').length; });
-      secs.push({ title: titleOf(pending, heads), imgs: imgs, land: land });
-      pending = [];
+    var tpl = wq(body, 'sectPr');
+    var newSect = function () {
+      var sp = tpl ? tpl.cloneNode(true) : mk(doc, 'sectPr');
+      removeAll(sp, ['type', 'titlePg', 'headerReference', 'footerReference']);
+      sp.insertBefore(mk(doc, 'type', { val: 'nextPage' }), sp.firstChild);
+      return sp;
     };
-    Array.prototype.slice.call(body.children).forEach(function (el) {
-      if (el.namespaceURI === WNS && el.localName === 'sectPr') { close(el); return; }
-      pending.push(el);
-      if (el.namespaceURI === WNS && el.localName === 'p') { var pp = wq(el, 'pPr'), sp = pp && wq(pp, 'sectPr'); if (sp) close(sp); }
+    var ends = Array.prototype.filter.call(body.children, isSectEnd);
+    var secOf = function (p) { var n = 0, el = p.previousElementSibling; while (el) { if (isSectEnd(el)) n += 1; el = el.previousElementSibling; } return n; };
+    var handled = {};
+    targets.forEach(function (p) { handled[secOf(p)] = true; });
+    var tabAnchors = [];
+    if (tabs && tabs.length === ends.length && !tabs.some(function (t) { return memoRx.test(String(t).trim()); })) {
+      tabs.forEach(function (t, k) {
+        if (/^\s*(\d+[.)]?\s*)?presupuesto\b/i.test(String(t)) && !handled[k]) tabAnchors.push(k === 0 ? body.firstElementChild : ends[k - 1].nextElementSibling);
+      });
+    }
+    var added = 0;
+    var addMemo = function (anchor) {
+      var hp = mk(doc, 'p'), hpp = mk(doc, 'pPr');
+      if (h1) hpp.appendChild(mk(doc, 'pStyle', { val: h1 }));
+      else {
+        hpp.appendChild(mk(doc, 'keepNext'));
+        frag(doc, '<w:pBdr><w:bottom w:val="single" w:sz="18" w:space="4" w:color="' + ACCENT + '"/></w:pBdr><w:spacing w:before="0" w:after="280"/>').forEach(function (n) { hpp.appendChild(n); });
+      }
+      hp.appendChild(hpp);
+      frag(doc, '<w:r>' + (h1 ? '' : '<w:rPr>' + FONTX + '<w:b/><w:color w:val="' + NAVY + '"/><w:sz w:val="32"/></w:rPr>') + '<w:t>MEMORIA DE CANTIDADES</w:t></w:r>').forEach(function (n) { hp.appendChild(n); });
+      var cp = mk(doc, 'p'), cpp = mk(doc, 'pPr'), csp = newSect();
+      FORCE.add(csp); cpp.appendChild(csp); cp.appendChild(cpp);
+      body.insertBefore(hp, anchor); body.insertBefore(cp, anchor);
+      added += 1;
+    };
+    tabAnchors.forEach(addMemo);
+    targets.forEach(function (p) {
+      var pp = wq(p, 'pPr'), pb = pp && wq(pp, 'pageBreakBefore');
+      if (pb) pp.removeChild(pb);
+      while (p.previousElementSibling && pageBreakOnly(p.previousElementSibling)) body.removeChild(p.previousElementSibling);
+      var scan = p.previousElementSibling, content = false;
+      while (scan && !isSectEnd(scan)) { if (hasContent(scan)) content = true; scan = scan.previousElementSibling; }
+      var anchor;
+      if (content) {
+        var prev = p.previousElementSibling, sp = newSect();
+        var pPr = prev.localName === 'p' && prev.namespaceURI === WNS ? (wq(prev, 'pPr') || prev.insertBefore(mk(doc, 'pPr'), prev.firstChild)) : null;
+        if (pPr && !wq(pPr, 'pPrChange')) pPr.appendChild(sp);
+        else { var np = mk(doc, 'p'), npp = mk(doc, 'pPr'); npp.appendChild(sp); np.appendChild(npp); body.insertBefore(np, p); }
+        anchor = p;
+      } else anchor = scan ? scan.nextElementSibling : body.firstElementChild;
+      addMemo(anchor);
     });
-    if (pending.length && !wq(body, 'sectPr')) close(mk(doc, 'sectPr'));
-    return secs;
+    return { added: added, had: had, already: !added && had > 0 };
   }
   async function restyle(buf, opt) {
     var zip = await JSZip.loadAsync(buf);
@@ -541,10 +533,9 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     var names = stDoc ? styleMap(stDoc) : {};
     var body = doc.getElementsByTagNameNS(WNS, 'body')[0];
     replacePadding(body, doc);
-    segmentize(body, doc);
+    var memo = insertMemoria(body, doc, names, opt.tabs);
     var pending = [], first = true, counts = { sec: 0, land: 0 };
     var closeSect = function (sect) {
-      opt.idx = counts.sec;
       var land = sectionFor(sect, doc, opt, first);
       first = false; counts.sec += 1; if (land) counts.land += 1;
       pending.forEach(function (el) { fitContent(el, land); });
@@ -584,7 +575,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     });
     zip.file('[Content_Types].xml', new XMLSerializer().serializeToString(ctDoc));
     var out = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
-    return { blob: out, sec: counts.sec, land: counts.land };
+    return { blob: out, sec: counts.sec, land: counts.land, memo: memo };
   }
 
   function indexTree(node, path) {
@@ -655,7 +646,7 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     idb(function (db) { if (!db) return; try { db.transaction('trees', 'readwrite').objectStore('trees').put({ tree: tree, at: Date.now() }, id); } catch (e) {} });
   }
   function applyTree(tree) {
-    files = {}; bufs = {}; E.over = {}; E.expand = {}; E.detail = {}; E.names = {}; E.sel = {}; E.open = {}; E.open[tree.id] = true;
+    files = {}; bufs = {}; E.sel = {}; E.open = {}; E.open[tree.id] = true;
     indexTree(tree, []);
     E.tree = tree;
   }
@@ -733,77 +724,28 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     if (!bufs[f.id]) bufs[f.id] = await (await api('/api/drive/file?id=' + encodeURIComponent(f.id))).arrayBuffer();
     return bufs[f.id];
   }
-  async function loadSections(f) {
-    var D = E.detail[f.id] = { loading: true, secs: null, err: '' }; E.expand[f.id] = true; render();
-    try { D.secs = await analyze(await getBuf(f)); } catch (e) { D.err = e.message; }
-    if (D.secs && f.google) {
-      try {
-        var tj = await (await api('/api/drive/tabs?id=' + encodeURIComponent(f.id))).json();
-        if (tj.error) D.note = 'No pude leer los nombres de las pestañas del documento (' + tj.error + '). Puedes pegarlos a mano.';
-        else if ((tj.tabs || []).length === D.secs.length) { E.names[f.id] = tj.tabs.map(function (t) { return (t.nivel ? '   ' : '') + t.title; }); D.note = 'Nombres tomados de las pestañas del documento.'; }
-        else D.note = 'El documento tiene ' + (tj.tabs || []).length + ' pestañas y se leyeron ' + D.secs.length + ' secciones, así que no pude alinear los nombres. Puedes pegarlos a mano.';
-      } catch (e) { D.note = 'No pude leer los nombres de las pestañas (' + e.message + '). Puedes pegarlos a mano.'; }
-    } else if (D.secs && !f.google) D.note = 'Un archivo Word no trae los nombres de las pestañas. Si no ves el nombre de una sección, puedes pegarlos a mano.';
-    D.loading = false; render();
-  }
-  function ruleLand(sec) { return E.orient === 'h' ? true : E.orient === 'keep' ? sec.land : false; }
-  function sectionsPanel(f) {
-    var D = E.detail[f.id], ov = E.over[f.id] || {};
-    var nOv = Object.keys(ov).length;
-    var head = h('div', { class: 'srow-head' }, [h('b', { text: f.name }),
-      h('span', { class: 'hint', text: D && D.secs ? D.secs.length + ' secciones' + (nOv ? ', ' + nOv + ' con orientación propia' : '') : '' }),
-      h('button', { class: 'btn sm', type: 'button', disabled: D && D.loading ? true : null, onclick: function () { if (D && D.secs) { E.expand[f.id] = !E.expand[f.id]; render(); } else loadSections(f); } }, [D && D.secs ? (E.expand[f.id] ? 'Ocultar secciones' : 'Ver secciones') : (D && D.loading ? 'Leyendo…' : 'Elegir por sección')])]);
-    var kids = [head];
-    if (D && D.err) kids.push(h('div', { class: 'note err', text: D.err }));
-    if (D && D.secs && E.expand[f.id] && D.note) kids.push(h('p', { class: 'hint', text: D.note }));
-    if (D && D.secs && E.expand[f.id] && D.paste) {
-      var ta = h('textarea', { rows: 6, placeholder: 'Un nombre por línea, en el orden de las secciones', 'aria-label': 'Nombres de las secciones' }); ta.value = D.pasteText || ((E.names[f.id] || []).join('\n'));
-      ta.addEventListener('input', function () { D.pasteText = ta.value; });
-      kids.push(ta);
-      kids.push(h('div', { class: 'drow' }, [
-        h('button', { class: 'btn sm main', type: 'button', onclick: function () { var ls = (D.pasteText != null ? D.pasteText : ta.value).split(/\r?\n/).map(function (x) { return x.replace(/\s+$/, ''); }).filter(function (x) { return x.trim(); }); E.names[f.id] = ls; D.note = 'Se aplicaron ' + ls.length + ' nombres a las primeras secciones.'; D.paste = false; render(); } }, ['Aplicar nombres']),
-        h('button', { class: 'btn sm', type: 'button', onclick: function () { D.paste = false; render(); } }, ['Cancelar'])]));
-    }
-    if (D && D.secs && E.expand[f.id]) {
-      kids.push(h('div', { class: 'drow' }, [
-        h('button', { class: 'btn sm', type: 'button', onclick: function () { var o = {}; D.secs.forEach(function (x, i) { o[i] = 'v'; }); E.over[f.id] = o; render(); } }, ['Todas verticales']),
-        h('button', { class: 'btn sm', type: 'button', onclick: function () { var o = {}; D.secs.forEach(function (x, i) { o[i] = 'h'; }); E.over[f.id] = o; render(); } }, ['Todas horizontales']),
-        h('button', { class: 'btn sm', type: 'button', onclick: function () { delete E.over[f.id]; render(); } }, ['Volver a la regla general']),
-        h('button', { class: 'btn sm', type: 'button', onclick: function () { D.paste = true; render(); } }, ['Pegar nombres'])]));
-      kids.push(h('div', { class: 'seclist' }, D.secs.map(function (sec, i) {
-        var cur = ov[i] || (ruleLand(sec) ? 'h' : 'v'), custom = !!ov[i];
-        var mkBtn = function (val, label) {
-          return h('button', { class: 'seg' + (cur === val ? ' on' : ''), type: 'button', 'aria-pressed': cur === val ? 'true' : 'false', onclick: function () {
-            var o = E.over[f.id] = E.over[f.id] || {};
-            if (!custom && cur === val) { render(); return; }
-            if (val === (ruleLand(sec) ? 'h' : 'v')) delete o[i]; else o[i] = val;
-            if (!Object.keys(o).length) delete E.over[f.id];
-            render();
-          } }, [label]);
-        };
-        return h('div', { class: 'secrow' + (custom ? ' custom' : '') }, [
-          h('span', { class: 'secn', text: String(i + 1) }),
-          h('span', { class: 'sect', text: ((E.names[f.id] || [])[i] || sec.title || 'Sección sin título').trim() }),
-          h('span', { class: 'secm', text: (sec.imgs ? sec.imgs + (sec.imgs === 1 ? ' imagen' : ' imágenes') + ' · ' : '') + 'original ' + (sec.land ? 'horizontal' : 'vertical') }),
-          h('span', { class: 'segs' }, [mkBtn('v', 'Vertical'), mkBtn('h', 'Horizontal')])
-        ]);
-      })));
-    }
-    return h('div', { class: 'srow' }, kids);
-  }
   async function runAll(mode) {
     var list = selected();
     if (!list.length || E.busy) return;
     E.busy = true; E.err = ''; E.msg = ''; E.results = list.map(function (f) { return { id: f.id, name: f.name, state: 'espera', info: '' }; }); render();
-    var opt = { orient: E.orient, firstBlank: E.firstBlank };
+    var opt = { firstBlank: E.firstBlank };
     var done = [];
     for (var i = 0; i < list.length; i++) {
       var f = list[i], r = E.results[i];
       r.state = 'procesando'; render();
       try {
         var buf = await getBuf(f);
-        var res = await restyle(buf, { orient: opt.orient, firstBlank: opt.firstBlank, over: E.over[f.id] });
-        r.info = res.sec + (res.sec === 1 ? ' sección' : ' secciones') + (res.land ? ', ' + res.land + ' horizontal' + (res.land === 1 ? '' : 'es') : ', todas verticales');
+        var tabNote = '';
+        var tabs = null;
+        if (f.google) {
+          try {
+            var tj = await (await api('/api/drive/tabs?id=' + encodeURIComponent(f.id))).json();
+            if (tj.error) tabNote = ' (no pude leer los nombres de las pestañas)';
+            else tabs = (tj.tabs || []).map(function (t) { return t.title; });
+          } catch (e) { tabNote = ' (no pude leer los nombres de las pestañas)'; }
+        }
+        var res = await restyle(buf, { firstBlank: opt.firstBlank, tabs: tabs });
+        r.info = res.memo.already ? 'ya tenía Memoria de cantidades, no se agregó otra' : res.memo.added ? res.memo.added + (res.memo.added === 1 ? ' hoja horizontal de Memoria de cantidades agregada' : ' hojas horizontales de Memoria de cantidades agregadas') : 'no encontré un título de Presupuesto, no se agregó la hoja' + tabNote;
         if (mode === 'drive') {
           var j = await (await api('/api/drive/copy?folderId=' + encodeURIComponent(f.folderId) + '&name=' + encodeURIComponent(outName(f)), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: res.blob })).json();
           r.state = 'guardado'; r.info += ' · en Drive como "' + j.name + '"';
@@ -871,18 +813,12 @@ body.fillmode .wrap { max-width: none; gap: 0; }
     }
     var treeP = h('section', { class: 'drive' }, treeKids);
 
-    var orient = h('select', { 'aria-label': 'Orientación de las páginas' }, [
-      h('option', { value: 'v', text: 'Todas verticales' }), h('option', { value: 'keep', text: 'Respetar la orientación de cada sección' }), h('option', { value: 'h', text: 'Todas horizontales' })]);
-    orient.value = E.orient; orient.addEventListener('change', function () { E.orient = orient.value; saveE(); });
     var fb = h('input', { type: 'checkbox', id: 'fb' }); fb.checked = E.firstBlank; fb.addEventListener('change', function () { E.firstBlank = fb.checked; saveE(); });
     var n = selCount();
     var optP = h('section', { class: 'drive' }, [
       h('h2', { text: '3. Estilo y exportación' }),
-      h('p', { class: 'hint', text: 'Se aplica el estilo de los informes: Calibri, títulos en negrita con línea naranja, hoja carta con márgenes de los informes, viñetas y pie "Página X de Y". El contenido, las imágenes y las tablas se conservan.' }),
-      h('div', { class: 'drow' }, [h('label', { class: 'f', style: 'min-width:260px' }, ['Orientación', orient]),
-        h('label', { class: 'chk', for: 'fb' }, [fb, 'Primera página sin numeración (portada)'])]),
-      n ? h('div', { class: 'seclabel' }, [h('b', { text: 'Orientación por documento' }), h('span', { class: 'hint', text: 'La regla de arriba aplica a todos. Aquí puedes ver las secciones de cada archivo y cambiar la orientación de las que quieras.' })]) : null,
-      n ? h('div', { class: 'srows' }, selected().map(sectionsPanel)) : null,
+      h('p', { class: 'hint', text: 'Se aplica el estilo de los informes: Calibri, títulos en negrita con línea naranja, hoja carta con márgenes de los informes, viñetas y pie "Página X de Y". Todas las páginas quedan verticales. Antes de cada título PRESUPUESTO se agrega una hoja horizontal llamada MEMORIA DE CANTIDADES. El contenido, las imágenes y las tablas se conservan.' }),
+      h('div', { class: 'drow' }, [h('label', { class: 'chk', for: 'fb' }, [fb, 'Primera página sin numeración (portada)'])]),
       h('div', { class: 'drow' }, [
         h('button', { class: 'btn main', type: 'button', disabled: !n || E.busy ? true : null, onclick: function () { runAll('docx'); } }, [n > 1 ? 'Descargar ' + n + ' Word (zip)' : 'Descargar Word']),
         h('button', { class: 'btn', type: 'button', disabled: !n || E.busy ? true : null, title: 'Sube cada documento con estilo a su misma carpeta, con el nombre terminado en (estilo). El original no se toca.', onclick: function () { runAll('drive'); } }, ['Enviar copia a Drive'])]),

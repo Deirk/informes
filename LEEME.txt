@@ -177,3 +177,11 @@ Fotos por espacio (/generation)
 /estilo: secciones en apartamentos y nombres
 - Si el documento trae menos de 3 secciones de Word (caso de los apartamentos, que separan páginas con saltos), cada salto de página ahora es una sección que se puede poner vertical u horizontal por separado. Al exportar, cada una queda como sección propia. Los documentos con muchas secciones (zonas comunes) se leen por sección, como antes.
 - El título de cada sección es su(s) encabezado(s). Si el archivo es un Google Doc, se piden los nombres de las pestañas a la API de Docs y se aplican cuando coincide la cantidad. Si falla o no coincide, o es un .docx, hay un botón "Pegar nombres" (uno por línea).
+
+/estilo: grupos de secciones parecidas
+- Al ver las secciones de un archivo, se agrupan las parecidas (fotos con título o sin texto, texto con imágenes, páginas de texto, portadas o títulos, páginas en blanco; separadas por orientación original). Cada grupo tiene Vertical, Horizontal y Regla general para cambiar todas sus secciones de una vez. La lista de abajo sigue permitiendo ajustar una por una.
+
+/estilo: orientación automática (reemplaza lo anterior de orientación manual)
+- Se quitaron los controles manuales de orientación y los grupos de secciones. Todas las páginas quedan verticales.
+- Antes de cada título PRESUPUESTO se agrega una hoja horizontal con el título MEMORIA DE CANTIDADES (vacía, para llenarla). Si el documento ya trae esa sección justo antes del presupuesto, no se duplica.
+- El título se busca en el texto del documento. En un Google Doc, además se leen los nombres de las pestañas: si una pestaña se llama PRESUPUESTO, la hoja se agrega antes de esa pestaña aunque el título no esté escrito dentro.
